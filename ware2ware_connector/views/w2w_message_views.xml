@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="w2w_message_view_list" model="ir.ui.view">
+        <field name="name">w2w.message.list</field>
+        <field name="model">w2w.message</field>
+        <field name="arch" type="xml">
+            <list create="false" decoration-warning="state == 'review'" decoration-danger="state == 'error'" decoration-muted="state == 'done'">
+                <field name="create_date" string="Date"/>
+                <field name="name"/>
+                <field name="direction"/>
+                <field name="kind"/>
+                <field name="state" widget="badge" decoration-warning="state == 'review'" decoration-danger="state == 'error'" decoration-success="state == 'done'"/>
+                <field name="picking_ids" widget="many2many_tags"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="w2w_message_view_form" model="ir.ui.view">
+        <field name="name">w2w.message.form</field>
+        <field name="model">w2w.message</field>
+        <field name="arch" type="xml">
+            <form create="false" edit="false">
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="direction"/>
+                            <field name="kind"/>
+                        </group>
+                        <group>
+                            <field name="state"/>
+                            <field name="create_date" string="Date"/>
+                            <field name="picking_ids" widget="many2many_tags"/>
+                        </group>
+                    </group>
+                    <field name="note" invisible="not note"/>
+                    <separator string="Content"/>
+                    <field name="content" class="font-monospace"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="w2w_message_view_search" model="ir.ui.view">
+        <field name="name">w2w.message.search</field>
+        <field name="model">w2w.message</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="picking_ids"/>
+                <filter name="to_review" string="To review" domain="[('state', 'in', ('review', 'error'))]"/>
+                <filter name="sent" string="Sent" domain="[('direction', '=', 'out')]"/>
+                <filter name="received" string="Received" domain="[('direction', '=', 'in')]"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="w2w_message_action" model="ir.actions.act_window">
+        <field name="name">Files exchanged with the 3PL</field>
+        <field name="res_model">w2w.message</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <record id="w2w_picking_review_action" model="ir.actions.act_window">
+        <field name="name">Transfers to review</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('w2w_state', '=', 'review')]</field>
+        <field name="context">{'create': False}</field>
+    </record>
+
+    <menuitem id="w2w_menu_root" name="3PL (ware2ware)" parent="stock.menu_stock_root" sequence="95" groups="stock.group_stock_user"/>
+    <menuitem id="w2w_menu_review" name="Transfers to review" parent="w2w_menu_root" action="w2w_picking_review_action" sequence="1"/>
+    <menuitem id="w2w_menu_messages" name="Files exchanged" parent="w2w_menu_root" action="w2w_message_action" sequence="2"/>
+</odoo>

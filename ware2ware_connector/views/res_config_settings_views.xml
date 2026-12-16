@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_w2w" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.inherit.ware2ware</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="stock.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='stock']" position="inside">
+                <block title="3PL warehouse (ware2ware)" name="w2w_setting_container">
+                    <setting id="w2w_enabled" string="Exchange with my 3PL" help="Send delivery orders, expected receipts and products to your 3PL warehouse and read its confirmations, through ware2ware. Nothing is sent until you tick this.">
+                        <field name="w2w_enabled"/>
+                        <div class="content-group" invisible="not w2w_enabled">
+                            <div class="row mt16">
+                                <label for="w2w_key" class="col-lg-4 o_light_label"/>
+                                <field name="w2w_key" password="True" placeholder="w2w_..."/>
+                            </div>
+                            <div class="row">
+                                <label for="w2w_warehouse_id" class="col-lg-4 o_light_label"/>
+                                <field name="w2w_warehouse_id" options="{'no_create': True}"/>
+                            </div>
+                            <div class="row">
+                                <label for="w2w_url" class="col-lg-4 o_light_label"/>
+                                <field name="w2w_url"/>
+                            </div>
+                            <div class="mt8">
+                                <button name="w2w_action_test" type="object" string="Test the connection" icon="oi-arrow-right" class="btn-link"/>
+                            </div>
+                        </div>
+                    </setting>
+                    <setting id="w2w_send_items" string="Send the products" help="The storable products go to the 3PL, and again whenever one changes." invisible="not w2w_enabled">
+                        <field name="w2w_send_items"/>
+                    </setting>
+                    <setting id="w2w_send_waiting" string="Send deliveries not yet reserved" help="The 3PL holds the real stock: send delivery orders even when Odoo has not reserved the products." invisible="not w2w_enabled">
+                        <field name="w2w_send_waiting"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>
