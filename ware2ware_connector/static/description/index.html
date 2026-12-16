@@ -1,0 +1,57 @@
+<section class="oe_container">
+  <div class="oe_row oe_spaced">
+    <h2 class="oe_slogan">Connect Odoo Inventory with your 3PL warehouse</h2>
+    <h3 class="oe_slogan">Free. Your warehouse keeps its own files: nobody has to change its format.</h3>
+    <div class="oe_span12">
+      <img class="oe_picture oe_screenshot" src="banner.png" alt="Odoo and the 3PL warehouse exchanging orders and confirmations">
+    </div>
+  </div>
+</section>
+
+<section class="oe_container">
+  <div class="oe_row oe_spaced">
+    <h2>What it does</h2>
+    <ul>
+      <li>Sends to your logistics operator (3PL) the delivery orders and the expected receipts of the warehouse you choose, and your products.</li>
+      <li>Reads the shipment and receipt confirmations of the 3PL: fills in the quantities, lots, expiry dates and tracking number, and validates the transfer.</li>
+      <li>When a confirmation does not match the transfer (another quantity, an unknown product, damaged goods), it does not validate it: the transfer is marked <b>3PL: to review</b>, with the reason.</li>
+      <li>Every file sent and received is listed under <b>Inventory › 3PL (ware2ware)</b>.</li>
+    </ul>
+    <p>The connector writes and reads one simple CSV format. ware2ware translates it into the files your warehouse already uses (CSV, fixed width or EDI) and brings its answers back. The differences between both sides (units, codes, statuses) are agreed once, by you, before anything moves.</p>
+  </div>
+</section>
+
+<section class="oe_container">
+  <div class="oe_row oe_spaced">
+    <h2>How to set it up</h2>
+    <ol>
+      <li>Create a free workspace on ware2ware with your company email. Where it asks «Is your ERP Odoo?», choose the format of the free connector. Then add your warehouse: its interface document and some example files, and the server where it leaves and picks up its files.</li>
+      <li>Settle the points ware2ware shows you and create the mailbox for Odoo: you get a key.</li>
+      <li>In Odoo, go to <b>Inventory › Settings › ware2ware</b>, switch it on, paste the key and choose the warehouse. Use <b>Test the connection</b>.</li>
+    </ol>
+    <p>Your warehouse does not need an account or any change: ware2ware logs into its usual server.</p>
+  </div>
+</section>
+
+<section class="oe_container">
+  <div class="oe_row oe_spaced">
+    <h2>What is sent, and when</h2>
+    <p>Nothing leaves Odoo until an administrator switches the connector on in the settings and pastes the key. From then on, every few minutes and only over HTTPS, it sends to the ware2ware platform:</p>
+    <ul>
+      <li>Of each delivery order and receipt of the chosen warehouse: its reference, the origin document, dates, the name and address of the customer or supplier, and the lines (product code, quantity, unit, lot and expiry date).</li>
+      <li>Of the products: internal reference, name, barcode, unit of measure and weight.</li>
+    </ul>
+    <p>ware2ware uses them only to deliver them, translated, to your warehouse, and to bring back its confirmations. The files wait in your mailbox for at most 30 days. How ware2ware handles the data is explained in its privacy policy, on its website. You can switch the connector off at any time.</p>
+  </div>
+</section>
+
+<section class="oe_container">
+  <div class="oe_row oe_spaced">
+    <h2>Good to know</h2>
+    <ul>
+      <li>Odoo 17, 18 and 19, Community and Enterprise, on your own server or Odoo.sh.</li>
+      <li>Returns and stock comparisons are not included in this version.</li>
+      <li>The connector and ware2ware are provided as they are, without warranties. Check what your warehouse confirms as you would with any other channel.</li>
+    </ul>
+  </div>
+</section>
