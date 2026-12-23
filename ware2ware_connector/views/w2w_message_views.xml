@@ -20,6 +20,9 @@
         <field name="model">w2w.message</field>
         <field name="arch" type="xml">
             <form create="false" edit="false">
+                <header>
+                    <button name="w2w_action_read_again" type="object" string="Read it again" invisible="direction != 'in' or state not in ('review', 'error')" confirm="What this file says replaces the quantities and lots of its transfers that are not done yet. Read it again?"/>
+                </header>
                 <sheet>
                     <group>
                         <group>

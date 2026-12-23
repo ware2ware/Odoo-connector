@@ -10,7 +10,8 @@
                 <field name="w2w_note" invisible="not w2w_note"/>
             </xpath>
             <xpath expr="//header" position="inside">
-                <button name="w2w_action_resend" type="object" string="Send to the 3PL again" invisible="w2w_state not in ('sent', 'review') or state in ('done', 'cancel')" groups="stock.group_stock_manager"/>
+                <button name="w2w_action_resend" type="object" string="Send to the 3PL again" invisible="w2w_state not in ('sent', 'review') or state in ('done', 'cancel')" groups="stock.group_stock_manager" confirm="If the 3PL already has this order, it is not changed by sending it again with other content: ware2ware holds the new version. Send it again?"/>
+                <button name="w2w_action_reviewed" type="object" string="3PL: reviewed" invisible="w2w_state != 'review' or state not in ('done', 'cancel')" groups="stock.group_stock_user"/>
             </xpath>
         </field>
     </record>

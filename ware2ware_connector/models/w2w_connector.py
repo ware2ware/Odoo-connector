@@ -16,10 +16,12 @@ import base64
 import csv
 import hashlib
 import io
+import json
 import logging
 from collections import defaultdict
 from datetime import datetime
 
+import psycopg2
 import requests
 
 from odoo import _, api, fields, models
@@ -39,6 +41,7 @@ COLUMNS = {
 PREFIX = {'items': 'ITEMS', 'orders': 'ORDERS', 'inbound': 'INBOUND'}
 OK_STATUS = ('', 'AVAILABLE')
 TIMEOUT = 30
+ITEMS_PER_FILE = 5000
 
 
 def _clean(value, size=80):
@@ -60,7 +63,21 @@ def _date(value):
     text = (value or '').strip()[:10]
     if not text:
         return False
-    return datetime.strptime(text, '%Y-%m-%d')
+    # At noon, so the day is the same one in every time zone Odoo may show it in
+    return datetime.strptime(text, '%Y-%m-%d').replace(hour=12)
+
+
+def _fingerprint(rows, qty_field):
+    """What a confirmation says about one transfer, whatever the order of its lines or the name of its file."""
+    said = []
+    for row in rows:
+        try:
+            qty = '%.3f' % _qty(row.get(qty_field))
+        except ValueError:
+            qty = row.get(qty_field)
+        said.append([row.get('LINE', ''), row.get('ITEM_CODE', ''), qty, row.get('UOM', ''), row.get('LOT', ''),
+                     row.get('EXPIRY_DATE', '')[:10], row.get('SSCC', ''), row.get('STATUS', '').upper()])
+    return hashlib.sha256(json.dumps(sorted(said)).encode()).hexdigest()
 
 
 class W2wConnector(models.AbstractModel):
@@ -118,17 +135,16 @@ class W2wConnector(models.AbstractModel):
     def _w2w_cron(self):
         if not self._w2w_param('enabled') or not self._w2w_param('key'):
             return
+        # Each step on its own: what cannot be sent does not stop the confirmations from being read
         for step in (self._w2w_send_items, self._w2w_send_transfers, self._w2w_receive):
             try:
                 step()
             except UserError as error:
                 _logger.warning('ware2ware: %s', error.args[0])
                 self._w2w_rollback()
-                break
             except Exception:
-                _logger.exception('ware2ware: the exchange stopped')
+                _logger.exception('ware2ware: a step of the exchange stopped')
                 self._w2w_rollback()
-                break
 
     @api.model
     def _w2w_item_code(self, product):
@@ -150,9 +166,9 @@ class W2wConnector(models.AbstractModel):
         return out.getvalue()
 
     @api.model
-    def _w2w_send_file(self, kind, rows, pickings=None):
+    def _w2w_send_file(self, kind, rows, pickings=None, part=0):
         content = self._w2w_csv(kind, rows)
-        name = '%s_%s.csv' % (PREFIX[kind], fields.Datetime.now().strftime('%Y%m%d_%H%M%S'))
+        name = '%s_%s%s.csv' % (PREFIX[kind], fields.Datetime.now().strftime('%Y%m%d_%H%M%S'), '_%s' % (part + 1) if part else '')
         self._w2w_call('enviar', {'nombre': name, 'contenido_b64': base64.b64encode(content.encode('utf-8')).decode()})
         self.env['w2w.message'].sudo().create({
             'name': name, 'direction': 'out', 'kind': kind, 'state': 'sent', 'content': content,
@@ -162,32 +178,51 @@ class W2wConnector(models.AbstractModel):
 
     @api.model
     def _w2w_send_items(self):
-        if not self._w2w_param('send_items', 'True') or self._w2w_param('send_items') == 'False':
+        if self._w2w_param('send_items', 'True') == 'False':
             return
         last = self._w2w_param('items_sent_at')
         domain = self._w2w_storable_domain()
         if last:
             domain = domain + ['|', ('write_date', '>', last), ('product_tmpl_id.write_date', '>', last)]
-        products = self.env['product.product'].search(domain, order='id', limit=5000)
         now = fields.Datetime.to_string(fields.Datetime.now())
-        if products:
+        products = self.env['product.product'].search(domain, order='id')
+        for start in range(0, len(products), ITEMS_PER_FILE):
             rows = [[
                 _clean(self._w2w_item_code(p), 30), _clean(p.display_name if not p.default_code else p.name),
                 _clean(p.barcode, 14), _clean(p.uom_id.name, 20), '%.3f' % (p.weight or 0.0),
-            ] for p in products]
-            self._w2w_send_file('items', rows)
+            ] for p in products[start:start + ITEMS_PER_FILE]]
+            self._w2w_send_file('items', rows, part=start // ITEMS_PER_FILE)
         self.env['ir.config_parameter'].sudo().set_param('ware2ware.items_sent_at', now)
         self._w2w_commit()
+
+    @api.model
+    def _w2w_warehouse(self):
+        """The warehouse run by the 3PL. With several and none chosen nothing is sent: the 3PL would get orders of the others."""
+        Warehouse = self.env['stock.warehouse'].sudo()
+        chosen = Warehouse.browse(int(self._w2w_param('warehouse_id') or 0)).exists()
+        if not chosen:
+            every = Warehouse.search([], limit=2)
+            chosen = every if len(every) == 1 else Warehouse
+        if not chosen:
+            raise UserError(_('Choose in the settings which warehouse the 3PL runs.'))
+        return chosen
+
+    @api.model
+    def _w2w_day(self, picking, when):
+        """The day of a date for the people of the warehouse. Odoo keeps dates in UTC: near midnight it is another day."""
+        company = picking.company_id
+        zones = (picking.picking_type_id.warehouse_id.partner_id.tz, company.partner_id.tz, picking.user_id.tz,
+                 picking.create_uid.tz, company.resource_calendar_id.tz)
+        zone = next((z for z in zones if z), 'UTC')
+        return fields.Datetime.context_timestamp(self.with_context(tz=zone), when).strftime('%Y-%m-%d')
 
     @api.model
     def _w2w_pickings_to_send(self, code):
         states = ['assigned']
         if code == 'outgoing' and self._w2w_param('send_waiting'):
             states = ['confirmed', 'waiting', 'assigned']
-        domain = [('picking_type_code', '=', code), ('w2w_state', '=', False), ('state', 'in', states)]
-        warehouse = int(self._w2w_param('warehouse_id') or 0)
-        if warehouse:
-            domain.append(('picking_type_id.warehouse_id', '=', warehouse))
+        domain = [('picking_type_code', '=', code), ('w2w_state', '=', False), ('state', 'in', states),
+                  ('picking_type_id.warehouse_id', '=', self._w2w_warehouse().id)]
         return self.env['stock.picking'].search(domain, order='id', limit=500)
 
     @api.model
@@ -224,14 +259,14 @@ class W2wConnector(models.AbstractModel):
         rows = []
         partner = picking.partner_id
         code, name = self._w2w_party(partner)
-        when = (picking.date_deadline or picking.scheduled_date or fields.Datetime.now()).strftime('%Y-%m-%d')
+        when = self._w2w_day(picking, picking.date_deadline or picking.scheduled_date or fields.Datetime.now())
         for move in self._w2w_lines(picking):
             product = move.product_id
             item = [str(move.w2w_line), _clean(self._w2w_item_code(product), 30), '%.3f' % self._w2w_qty(move), _clean(product.uom_id.name, 20)]
             if kind == 'orders':
                 address = ', '.join(x for x in (partner.street, partner.street2) if x)
                 rows.append([
-                    _clean(picking.name, 30), _clean(picking.origin, 30), picking.create_date.strftime('%Y-%m-%d'), when,
+                    _clean(picking.name, 30), _clean(picking.origin, 30), self._w2w_day(picking, picking.create_date), when,
                     code, name, _clean(address), _clean(partner.zip, 10), _clean(partner.city, 40),
                     _clean(partner.country_id.code, 2),
                 ] + item)
@@ -248,54 +283,76 @@ class W2wConnector(models.AbstractModel):
             files = self._w2w_call('recibir', {'max': 20}).get('ficheros') or []
             if not files:
                 return
-            names = []
             for item in files:
-                data = base64.b64decode(item.get('contenido_b64') or '')
-                self._w2w_apply_file(item['nombre'], data)
-                names.append(item['nombre'])
-            self._w2w_commit()
-            self._w2w_call('recibido', {'nombres': names})
+                self._w2w_apply_file(item['nombre'], base64.b64decode(item.get('contenido_b64') or ''))
+                self._w2w_commit()
+                self._w2w_call('recibido', {'nombres': [item['nombre']]})
+
+    @api.model
+    def _w2w_try(self, function, *args):
+        """Runs a step that must not stop the others. Returns (its result, False) or (None, why it failed)."""
+        try:
+            with self.env.cr.savepoint():
+                return function(*args), False
+        except psycopg2.OperationalError:
+            raise  # Odoo is busy: nothing is kept, and the file is read again next time
+        except Exception as error:
+            _logger.warning('ware2ware: %s', error, exc_info=not isinstance(error, UserError))
+            return None, str(error.args[0] if error.args else error)
 
     @api.model
     def _w2w_apply_file(self, name, data):
         """Reads one file from the 3PL. The same file twice (same name and content) is read once."""
         Message = self.env['w2w.message'].sudo()
         digest = hashlib.sha256(data).hexdigest()
-        if Message.search_count([('direction', '=', 'in'), ('name', '=', name), ('note', '=like', '%' + digest)]):
+        if Message.search_count([('direction', '=', 'in'), ('name', '=', name),
+                                 '|', ('digest', '=', digest), ('note', '=like', '%' + digest)]):
             return Message.browse()
         text = data.decode('utf-8-sig', errors='replace')
+        return Message.create({'name': name, 'direction': 'in', 'content': text, 'digest': digest, **self._w2w_read(text)})
+
+    @api.model
+    def _w2w_read(self, text, again=False):
+        """Applies the text of a file. Whatever happens, returns how it ended: the values of its record."""
+        vals, why = self._w2w_try(self._w2w_read_rows, text, again)
+        return vals or {'kind': 'unknown', 'state': 'error', 'note': _('This file could not be read: %s', why)}
+
+    @api.model
+    def _w2w_read_rows(self, text, again):
         reader = csv.DictReader(io.StringIO(text), delimiter=';')
         header = {h.strip().upper() for h in (reader.fieldnames or [])}
-        rows = [{(k or '').strip().upper(): (v or '').strip() for k, v in row.items()} for row in reader]
+        # a line with more cells than the header has them under the key None: they are left out
+        rows = [{k.strip().upper(): (v or '').strip() for k, v in row.items() if k} for row in reader]
         if {'ORDER_NUMBER', 'QUANTITY_SHIPPED'} <= header:
             kind, ref, code = 'shipped', 'ORDER_NUMBER', 'outgoing'
         elif {'NOTICE_NUMBER', 'QUANTITY_RECEIVED'} <= header:
             kind, ref, code = 'received', 'NOTICE_NUMBER', 'incoming'
         else:
-            return Message.create({
-                'name': name, 'direction': 'in', 'kind': 'unknown', 'state': 'error', 'content': text,
-                'note': _('This file is neither a shipment nor a receipt confirmation.') + '\nsha256 %s' % digest,
-            })
+            return {'kind': 'unknown', 'state': 'error',
+                    'note': _('This file is neither a shipment nor a receipt confirmation.')}
         groups = defaultdict(list)
         for row in rows:
             groups[row.get(ref, '')].append(row)
+        # Transfers of different companies may share their reference: only the warehouse of the 3PL counts
+        warehouse = self._w2w_warehouse()
         notes, pickings, state = [], self.env['stock.picking'], 'done'
         for number, lines in groups.items():
-            picking = self.env['stock.picking'].search([('name', '=', number), ('picking_type_code', '=', code)], limit=1)
+            picking = self.env['stock.picking'].search([
+                ('name', '=', number), ('picking_type_code', '=', code),
+                ('picking_type_id.warehouse_id', '=', warehouse.id)], limit=1)
             if not picking:
                 notes.append(_('%s: there is no such transfer in Odoo.', number or '?'))
                 state = 'review'
                 continue
             pickings |= picking
-            result, why = self._w2w_apply_picking(picking, lines, kind)
+            answer, failed = self._w2w_try(self._w2w_apply_picking, picking, lines, kind, again)
+            result, why = answer or ('review', failed)
+            if failed:
+                picking.write({'w2w_state': 'review', 'w2w_note': failed})
             if result != 'done':
                 state = 'review'
                 notes.append('%s: %s' % (picking.name, why))
-        notes.append('sha256 %s' % digest)
-        return Message.create({
-            'name': name, 'direction': 'in', 'kind': kind, 'state': state, 'content': text,
-            'note': '\n'.join(notes), 'picking_ids': [(6, 0, pickings.ids)],
-        })
+        return {'kind': kind, 'state': state, 'note': '\n'.join(notes), 'picking_ids': [(6, 0, pickings.ids)]}
 
     @api.model
     def _w2w_lot(self, product, name, expiry, company):
@@ -309,11 +366,22 @@ class W2wConnector(models.AbstractModel):
         return lot
 
     @api.model
-    def _w2w_apply_picking(self, picking, rows, kind):
-        """Puts what the 3PL confirms into the transfer. Returns ('done' | 'review', why)."""
-        if picking.state in ('done', 'cancel'):
-            return 'review', _('it is already %s in Odoo; nothing was changed.', picking.state)
+    def _w2w_apply_picking(self, picking, rows, kind, again=False):
+        """Puts what the 3PL confirms into the transfer. Returns ('done' | 'review', why).
+
+        A transfer is confirmed one way only. The same confirmation may come again as often as the 3PL likes;
+        a different one changes nothing until a person reads that file again (again=True)."""
         qty_field = 'QUANTITY_SHIPPED' if kind == 'shipped' else 'QUANTITY_RECEIVED'
+        said = _fingerprint(rows, qty_field)
+        closed = picking.state in ('done', 'cancel')
+        if picking.w2w_confirmed == said and (closed or not again):
+            return 'done', ''
+        if closed or (picking.w2w_confirmed and not again):
+            why = _('the 3PL had already confirmed it with other content; nothing was changed.') if picking.w2w_confirmed \
+                else _('it is already %s in Odoo; nothing was changed.', picking.state)
+            picking.write({'w2w_state': 'review', 'w2w_note': '\n'.join(x for x in (picking.w2w_note, why) if x)})
+            return 'review', why
+        picking.w2w_confirmed = said
         moves = picking.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
         by_line = {m.w2w_line: m for m in moves if m.w2w_line}
         by_code = defaultdict(lambda: self.env['stock.move'])
