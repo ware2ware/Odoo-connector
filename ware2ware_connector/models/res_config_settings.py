@@ -1,6 +1,6 @@
 import logging
 
-from odoo import _, fields, models
+from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
@@ -28,7 +28,8 @@ class ResConfigSettings(models.TransientModel):
         'stock.warehouse',
         string='Warehouse run by the 3PL',
         config_parameter='ware2ware.warehouse_id',
-        help='Only the transfers of this warehouse go to the 3PL. Leave it empty to send those of every warehouse.',
+        default=lambda self: self._w2w_only_warehouse(),
+        help='Only the transfers of this warehouse go to the 3PL.',
     )
     w2w_send_waiting = fields.Boolean(
         string='Send deliveries not yet reserved',
@@ -37,10 +38,25 @@ class ResConfigSettings(models.TransientModel):
     )
     w2w_send_items = fields.Boolean(
         string='Send the products',
-        config_parameter='ware2ware.send_items',
-        default=True,
         help='Send the storable products to the 3PL, and again whenever one changes.',
     )
+
+    @api.model
+    def _w2w_only_warehouse(self):
+        warehouses = self.env['stock.warehouse'].search([], limit=2)
+        return warehouses if len(warehouses) == 1 else False
+
+    # Odoo forgets a parameter when its box is unticked, and this one is ticked by default: it is kept as a word
+    @api.model
+    def get_values(self):
+        values = super().get_values()
+        values['w2w_send_items'] = self.env['ir.config_parameter'].sudo().get_param('ware2ware.send_items', 'True') != 'False'
+        return values
+
+    def set_values(self):
+        answer = super().set_values()
+        self.env['ir.config_parameter'].sudo().set_param('ware2ware.send_items', str(bool(self.w2w_send_items)))
+        return answer
 
     def w2w_action_test(self):
         self.ensure_one()
@@ -49,6 +65,7 @@ class ResConfigSettings(models.TransientModel):
             state = self.env['w2w.connector']._w2w_call('estado', {})
         except UserError as error:
             raise UserError(_('ware2ware could not be reached: %s', error.args[0])) from None
+        self.env['w2w.connector']._w2w_warehouse()
         conn = state.get('conexion') or {}
         parts = [_('Connected to ware2ware.')]
         if conn.get('con'):

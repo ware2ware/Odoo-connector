@@ -16,7 +16,7 @@
                             </div>
                             <div class="row">
                                 <label for="w2w_warehouse_id" class="col-lg-4 o_light_label"/>
-                                <field name="w2w_warehouse_id" options="{'no_create': True}"/>
+                                <field name="w2w_warehouse_id" options="{'no_create': True}" required="w2w_enabled"/>
                             </div>
                             <div class="row">
                                 <label for="w2w_url" class="col-lg-4 o_light_label"/>

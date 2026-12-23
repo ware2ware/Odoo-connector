@@ -1,6 +1,7 @@
 import base64
 from unittest.mock import patch
 
+from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.ware2ware_connector.models.w2w_connector import W2wConnector
@@ -92,6 +93,7 @@ class TestWare2wareConnector(TransactionCase):
         self.assertEqual(len(orders), 1)
         lines = orders[0].strip().split('\r\n')
         self.assertTrue(lines[0].startswith('ORDER_NUMBER;CUSTOMER_REF;ORDER_DATE;DELIVERY_DATE;'))
+        lines = lines[:1] + [line for line in lines if line.startswith('%s;' % out.name)]  # the demo data has orders too
         self.assertEqual(len(lines), 3)
         self.assertIn('%s;S00087;' % out.name, lines[1])
         self.assertIn(';Casa Verde Interiors;12 Example Street;28001;Madrid;ES;1;FURN-1001;4.000;', lines[1])
@@ -181,6 +183,108 @@ class TestWare2wareConnector(TransactionCase):
         message = self.env['w2w.message'].search([('name', '=', 'SHIPPED_9.csv')])
         self.assertEqual(message.state, 'review')
         self.assertIn('no such transfer', message.note)
+
+    SHIPPED = 'ORDER_NUMBER;SHIP_DATE;CARRIER;TRACKING;LINE;ITEM_CODE;QUANTITY_SHIPPED;UOM;LOT;EXPIRY_DATE;SSCC\r\n'
+
+    def test_a_different_confirmation_changes_nothing(self):
+        out = self._picking('out', [(self.chair, 4)])
+        self.connector._w2w_cron()
+        full = self.SHIPPED + '%s;2026-12-16;;;1;FURN-1001;%s;Units;;;\r\n'
+        self._confirm('SHIPPED_A.csv', full % (out.name, '4.000'))
+        self.connector._w2w_cron()
+        self.assertEqual(out.state, 'done')
+        # The same again, in another file: nothing to say
+        self._confirm('SHIPPED_B.csv', full % (out.name, '4'))
+        self.connector._w2w_cron()
+        self.assertEqual(self.env['w2w.message'].search([('name', '=', 'SHIPPED_B.csv')]).state, 'done')
+        self.assertEqual(out.w2w_state, 'done')
+        # Another quantity: a person has to look at it
+        self._confirm('SHIPPED_C.csv', full % (out.name, '3.000'))
+        self.connector._w2w_cron()
+        self.assertEqual(out.w2w_state, 'review')
+        self.assertIn('other content', out.w2w_note)
+        self.assertEqual(out.move_ids.quantity, 4)
+        out.w2w_action_reviewed()
+        self.assertEqual(out.w2w_state, 'done')
+
+    def test_a_different_confirmation_is_taken_when_a_person_says_so(self):
+        out = self._picking('out', [(self.chair, 4)])
+        self.connector._w2w_cron()
+        text = self.SHIPPED + '%s;2026-12-16;;;1;FURN-1001;%s;Units;;;\r\n'
+        self._confirm('SHIPPED_D.csv', text % (out.name, '3.000'))
+        self._confirm('SHIPPED_E.csv', text % (out.name, '4.000'))
+        self.connector._w2w_cron()
+        self.assertEqual(out.move_ids.quantity, 3)
+        self.env['w2w.message'].search([('name', '=', 'SHIPPED_E.csv')]).w2w_action_read_again()
+        self.assertEqual(out.state, 'done')
+
+    def test_a_person_who_validates_has_reviewed(self):
+        out = self._picking('out', [(self.chair, 4)])
+        self.connector._w2w_cron()
+        self._confirm('SHIPPED_F.csv', self.SHIPPED + '%s;2026-12-16;;;1;FURN-1001;3.000;Units;;;\r\n' % out.name)
+        self.connector._w2w_cron()
+        self.assertEqual(out.w2w_state, 'review')
+        out.with_context(skip_backorder=True).button_validate()
+        self.assertEqual(out.state, 'done')
+        self.assertEqual(out.w2w_state, 'done')
+
+    def test_one_failure_does_not_stop_the_rest(self):
+        one, two = self._picking('out', [(self.chair, 1)]), self._picking('out', [(self.chair, 2)])
+        self.connector._w2w_cron()
+        real = type(one).button_validate
+
+        def validate(picking):
+            if picking == one:
+                raise UserError('Blocked by the company')
+            return real(picking)
+
+        for picking, qty in ((one, 1), (two, 2)):
+            self._confirm('SHIPPED_%s.csv' % picking.id, self.SHIPPED + '%s;2026-12-16;;;1;FURN-1001;%s;Units;;;\r\n' % (picking.name, qty))
+        with patch.object(type(one), 'button_validate', validate):
+            self.connector._w2w_cron()
+        self.assertEqual(one.w2w_state, 'review')
+        self.assertIn('Blocked by the company', one.w2w_note)
+        self.assertEqual(two.state, 'done')
+        self.assertEqual(len([1 for route, _payload in self.calls if route == 'recibido']), 2)
+        # Once fixed, the same file is read again from Odoo
+        self.env['w2w.message'].search([('name', '=', 'SHIPPED_%s.csv' % one.id)]).w2w_action_read_again()
+        self.assertEqual(one.state, 'done')
+
+    def test_products_can_be_switched_off(self):
+        settings = self.env['res.config.settings'].create({})
+        self.assertTrue(settings.w2w_send_items)
+        settings.w2w_send_items = False
+        settings.set_values()
+        self.assertFalse(self.env['res.config.settings'].create({}).w2w_send_items)
+        self.connector._w2w_cron()
+        self.assertFalse(self._sent('ITEMS_'))
+
+    def test_every_product_is_sent(self):
+        with patch('odoo.addons.ware2ware_connector.models.w2w_connector.ITEMS_PER_FILE', 1):
+            self.connector._w2w_cron()
+        sent = ''.join(self._sent('ITEMS_'))
+        self.assertIn('FURN-1001;', sent)
+        self.assertIn('FURN-5001;', sent)
+        names = [p['nombre'] for route, p in self.calls if route == 'enviar']
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_nothing_goes_without_knowing_the_warehouse(self):
+        self.env['stock.warehouse'].create({'name': 'Own warehouse', 'code': 'OWN'})
+        self.env['ir.config_parameter'].sudo().set_param('ware2ware.warehouse_id', False)
+        out = self._picking('out', [(self.chair, 4)])
+        self.connector._w2w_cron()
+        self.assertFalse(self._sent('ORDERS_'))
+        self.assertFalse(out.w2w_state)
+        with self.assertRaises(UserError):
+            self.env['res.config.settings'].create({}).w2w_action_test()
+
+    def test_days_are_those_of_the_warehouse(self):
+        self.warehouse.partner_id.tz = 'Europe/Madrid'
+        out = self._picking('out', [(self.chair, 4)])
+        out.date_deadline = False
+        out.move_ids.date_deadline = '2026-12-17 23:30:00'  # already the 18th in Madrid
+        self.connector._w2w_cron()
+        self.assertIn(';2026-12-18;', self._sent('ORDERS_')[0])
 
     def test_test_button(self):
         settings = self.env['res.config.settings'].create({})
