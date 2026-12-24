@@ -29,6 +29,13 @@
                     </setting>
                     <setting id="w2w_send_items" string="Send the products" help="The storable products go to the 3PL, and again whenever one changes." invisible="not w2w_enabled">
                         <field name="w2w_send_items"/>
+                        <div class="content-group" invisible="not w2w_send_items">
+                            <div class="row mt8">
+                                <label for="w2w_case_name" class="col-lg-4 o_light_label"/>
+                                <field name="w2w_case_name" placeholder="e.g. Box"/>
+                            </div>
+                            <div class="text-muted">The units per case go with each product, taken from its packaging. If your products have several packagings, write here how the case is called.</div>
+                        </div>
                     </setting>
                     <setting id="w2w_send_waiting" string="Send deliveries not yet reserved" help="The 3PL holds the real stock: send delivery orders even when Odoo has not reserved the products." invisible="not w2w_enabled">
                         <field name="w2w_send_waiting"/>
