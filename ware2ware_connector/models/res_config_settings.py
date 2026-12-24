@@ -40,6 +40,11 @@ class ResConfigSettings(models.TransientModel):
         string='Send the products',
         help='Send the storable products to the 3PL, and again whenever one changes.',
     )
+    w2w_case_name = fields.Char(
+        string='Name of the case',
+        config_parameter='ware2ware.case_name',
+        help='A word in the name of the packaging that is the case, for example Box. Only needed for products with several packagings.',
+    )
 
     @api.model
     def _w2w_only_warehouse(self):
@@ -54,7 +59,12 @@ class ResConfigSettings(models.TransientModel):
         return values
 
     def set_values(self):
+        params = self.env['ir.config_parameter'].sudo()
+        before = params.get_param('ware2ware.case_name') or ''
         answer = super().set_values()
+        if (self.w2w_case_name or '') != before:
+            # Every product may have another case now: they all go again
+            params.set_param('ware2ware.items_sent_at', False)
         self.env['ir.config_parameter'].sudo().set_param('ware2ware.send_items', str(bool(self.w2w_send_items)))
         return answer
 

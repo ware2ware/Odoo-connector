@@ -32,7 +32,7 @@ from odoo.tools import float_compare
 _logger = logging.getLogger(__name__)
 
 COLUMNS = {
-    'items': ['ITEM_CODE', 'DESCRIPTION', 'EAN', 'UOM', 'WEIGHT_KG'],
+    'items': ['ITEM_CODE', 'DESCRIPTION', 'EAN', 'UOM', 'WEIGHT_KG', 'UNITS_PER_CASE'],
     'orders': ['ORDER_NUMBER', 'CUSTOMER_REF', 'ORDER_DATE', 'DELIVERY_DATE', 'SHIP_TO_CODE', 'SHIP_TO_NAME', 'ADDRESS',
                'POSTAL_CODE', 'CITY', 'COUNTRY', 'LINE', 'ITEM_CODE', 'QUANTITY', 'UOM'],
     'inbound': ['NOTICE_NUMBER', 'PURCHASE_ORDER', 'EXPECTED_DATE', 'SUPPLIER_CODE', 'SUPPLIER_NAME', 'LINE', 'ITEM_CODE',
@@ -158,6 +158,29 @@ class W2wConnector(models.AbstractModel):
         return [('type', '=', 'product')]
 
     @api.model
+    def _w2w_packaging_field(self):
+        # Odoo 19 has no product.packaging any more: the packagings of a product are units of measure
+        return 'packaging_ids' if 'packaging_ids' in self.env['product.product']._fields else 'uom_ids'
+
+    @api.model
+    def _w2w_units_per_case(self, product):
+        """How many units the case of a product holds, or nothing when Odoo does not say it for sure.
+
+        With one packaging, that is the case. With several (inner box, case, pallet) the settings say how the case is
+        called; without that nothing is sent, because a pallet taken for a case would multiply every quantity.
+        """
+        named = (self._w2w_param('case_name') or '').strip().lower()
+        if self._w2w_packaging_field() == 'packaging_ids':
+            packs = [(pack.name, pack.qty) for pack in product.packaging_ids]
+        else:
+            packs = [(uom.name, uom._compute_quantity(1, product.uom_id, round=False, raise_if_failure=False)) for uom in product.uom_ids]
+        if len(packs) > 1:
+            packs = [pack for pack in packs if named and named in (pack[0] or '').lower()]
+        sizes = {round(qty, 6) for _name, qty in packs}
+        size = sizes.pop() if len(sizes) == 1 else 0
+        return str(int(size)) if size >= 1 and size == int(size) else ''
+
+    @api.model
     def _w2w_csv(self, kind, rows):
         out = io.StringIO()
         writer = csv.writer(out, delimiter=';', lineterminator='\r\n')
@@ -183,13 +206,15 @@ class W2wConnector(models.AbstractModel):
         last = self._w2w_param('items_sent_at')
         domain = self._w2w_storable_domain()
         if last:
-            domain = domain + ['|', ('write_date', '>', last), ('product_tmpl_id.write_date', '>', last)]
+            changed = ['write_date', 'product_tmpl_id.write_date', '%s.write_date' % self._w2w_packaging_field()]
+            domain = domain + ['|'] * (len(changed) - 1) + [(field, '>', last) for field in changed]
         now = fields.Datetime.to_string(fields.Datetime.now())
         products = self.env['product.product'].search(domain, order='id')
         for start in range(0, len(products), ITEMS_PER_FILE):
             rows = [[
                 _clean(self._w2w_item_code(p), 30), _clean(p.display_name if not p.default_code else p.name),
                 _clean(p.barcode, 14), _clean(p.uom_id.name, 20), '%.3f' % (p.weight or 0.0),
+                self._w2w_units_per_case(p),
             ] for p in products[start:start + ITEMS_PER_FILE]]
             self._w2w_send_file('items', rows, part=start // ITEMS_PER_FILE)
         self.env['ir.config_parameter'].sudo().set_param('ware2ware.items_sent_at', now)

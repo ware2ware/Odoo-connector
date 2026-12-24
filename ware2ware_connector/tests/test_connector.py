@@ -111,6 +111,50 @@ class TestWare2wareConnector(TransactionCase):
         self.assertFalse(self._sent('ORDERS_'))
         self.assertFalse(self._sent('ITEMS_'))
 
+    def _pack(self, product, name, qty):
+        if 'packaging_ids' in product._fields:
+            return self.env['product.packaging'].create({'name': name, 'product_id': product.id, 'qty': qty})
+        uom = self.env['uom.uom'].create({'name': name, 'relative_factor': qty, 'relative_uom_id': product.uom_id.id})
+        product.uom_ids = [(4, uom.id)]
+        return uom
+
+    def test_units_per_case(self):
+        case = self.connector._w2w_units_per_case
+        self.assertEqual(case(self.chair), '')
+        self._pack(self.chair, 'Box of 12', 12)
+        self.assertEqual(case(self.chair), '12')
+        # A case and a pallet: which one is the case is said in the settings, never guessed
+        self._pack(self.chair, 'Pallet of 480', 480)
+        self.assertEqual(case(self.chair), '')
+        params = self.env['ir.config_parameter'].sudo()
+        params.set_param('ware2ware.items_sent_at', '2026-12-01 00:00:00')
+        self.env['res.config.settings'].create({'w2w_enabled': True, 'w2w_case_name': 'box'}).set_values()
+        self.assertEqual(case(self.chair), '12')
+        self.assertFalse(params.get_param('ware2ware.items_sent_at'))
+        self.connector._w2w_cron()
+        items = self._sent('ITEMS_')[0].split('\r\n')
+        self.assertTrue(items[0].endswith(';WEIGHT_KG;UNITS_PER_CASE'))
+        self.assertTrue(next(line for line in items if line.startswith('FURN-1001;')).endswith(';12'))
+        self.assertTrue(next(line for line in items if line.startswith('FURN-5001;')).endswith(';'))
+
+    def test_a_new_case_sends_the_product_again(self):
+        params = self.env['ir.config_parameter'].sudo()
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE product_product SET write_date = '2020-01-01'")
+        self.env.cr.execute("UPDATE product_template SET write_date = '2020-01-01'")
+        self.env.invalidate_all()
+        pack = self._pack(self.chair, 'Box of 12', 12)
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE product_product SET write_date = '2020-01-01'")
+        self.env.cr.execute("UPDATE product_template SET write_date = '2020-01-01'")
+        self.env.cr.execute("UPDATE %s SET write_date = '2026-12-02' WHERE id = %%s" % pack._table, (pack.id,))
+        self.env.invalidate_all()
+        params.set_param('ware2ware.items_sent_at', '2026-12-01 00:00:00')
+        self.connector._w2w_cron()
+        items = ''.join(self._sent('ITEMS_'))
+        self.assertIn('FURN-1001;', items)
+        self.assertNotIn('FURN-5001;', items)
+
     def test_full_shipment_validates(self):
         out = self._picking('out', [(self.chair, 4), (self.oil, 2)])
         self.connector._w2w_cron()
