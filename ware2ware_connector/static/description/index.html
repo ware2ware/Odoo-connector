@@ -15,7 +15,7 @@
       <li>Sends to your logistics operator (3PL) the delivery orders and the expected receipts of the warehouse you choose, and your products.</li>
       <li>Reads the shipment and receipt confirmations of the 3PL: fills in the quantities, lots, expiry dates and tracking number, and validates the transfer.</li>
       <li>When a confirmation does not match the transfer (another quantity, an unknown product, damaged goods), it does not validate it: the transfer is marked <b>3PL: to review</b>, with the reason.</li>
-      <li>Every file sent and received is listed under <b>Inventory › 3PL (ware2ware)</b>.</li>
+      <li>Every file sent and received is listed under <b>Inventory &rsaquo; 3PL (ware2ware)</b>.</li>
     </ul>
     <p>The connector writes and reads one simple CSV format. ware2ware translates it into the files your warehouse already uses (CSV or fixed width) and brings its answers back. The differences between both sides (units, codes, statuses) are agreed once, by you, before anything moves.</p>
   </div>
@@ -25,9 +25,9 @@
   <div class="oe_row oe_spaced">
     <h2>How to set it up</h2>
     <ol>
-      <li>Create a free workspace on ware2ware with your company email. Where it asks «Is your ERP Odoo?», choose the format of the free connector. Then add your warehouse: its interface document and some example files, and the server where it leaves and picks up its files.</li>
+      <li>Create a free workspace on ware2ware with your company email. Where it asks &ldquo;Is your ERP Odoo?&rdquo;, choose the format of the free connector. Then add your warehouse: its interface document and some example files, and the server where it leaves and picks up its files.</li>
       <li>Settle the points ware2ware shows you and create the mailbox for Odoo: you get a key.</li>
-      <li>In Odoo, go to <b>Inventory › Settings › ware2ware</b>, switch it on, paste the key and choose the warehouse. Use <b>Test the connection</b>.</li>
+      <li>In Odoo, go to <b>Inventory &rsaquo; Settings &rsaquo; ware2ware</b>, switch it on, paste the key and choose the warehouse. Use <b>Test the connection</b>.</li>
     </ol>
     <p>Your warehouse does not need an account or any change: ware2ware logs into its usual server.</p>
   </div>
