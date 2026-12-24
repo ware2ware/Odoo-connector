@@ -1,6 +1,6 @@
 {
     'name': 'ware2ware Connector for 3PL Warehouses',
-    'version': '17.0.1.1.0',
+    'version': '17.0.1.2.0',
     'summary': 'Send delivery orders, receipts and products to your 3PL warehouse and get its confirmations back, in the format your warehouse already uses',
     'description': """
 Free connector between Odoo Inventory and the warehouse of your logistics operator (3PL), through ware2ware.
